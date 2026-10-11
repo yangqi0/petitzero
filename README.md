@@ -47,4 +47,4 @@ This is a small reproduction and diagnostic study of a phenomenon reported by [Y
 
 [Technical report](docs/technical_report.md) · [Code walkthrough](docs/code_walkthrough.md) · [Data schema](data/SCHEMA.md) · [Provenance](docs/provenance.md) · [References](docs/references/SOURCES.md)
 
-By Yang Qi, with [coding-agent assistance](AUTHORS.md). Project code: [Apache-2.0](LICENSE); [upstream notices and release scope](docs/license_status.md).
+By [Yang Qi](AUTHORS.md). Project code: [Apache-2.0](LICENSE); [upstream notices and release scope](docs/license_status.md).

@@ -2,7 +2,7 @@
 
 PetitZero compares online post-training recipes on exact-verifier arithmetic. At the measured endpoints, single-sample success rises while 32-sample question coverage falls. The question-type breakdown explains the aggregate: gains concentrate on addition/subtraction-solvable questions, while coverage deteriorates sharply on questions requiring multiplication/division.
 
-This report reanalyzes released success counts. Author: Yang Qi; [assistance disclosure](../AUTHORS.md). Historical identifiers, response accounting and checkpoint recovery details are in [provenance](provenance.md).
+This report reanalyzes released success counts. Author: [Yang Qi](../AUTHORS.md). Historical identifiers, response accounting and checkpoint recovery details are in [provenance](provenance.md).
 
 ## Relation to prior work
 
