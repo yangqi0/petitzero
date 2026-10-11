@@ -1,11 +1,9 @@
-# License and release status
+# License and release scope
 
-PetitZero project code is released under [Apache-2.0](../LICENSE), subject to applicable upstream component/model licenses and notices.
+PetitZero project code is released under [Apache-2.0](../LICENSE). Upstream components and model assets retain their applicable licenses and notices; the [Qwen license notice](../notices/Qwen-LICENSE) is preserved separately.
 
-The root license contains the canonical Apache License, Version 2.0 text. The [Qwen upstream notice](../notices/Qwen-LICENSE) is preserved unchanged with [source references](references/SOURCES.md); it is not a blanket license grant for all project code or data.
+The repository includes code, synthetic prompt-only engineering fixtures, per-question success counts, aggregate results and figures. It currently excludes exact historical study prompts, SFT demonstrations, model adapters, base weights, optimizer states and private engineering evidence. These are historical packaging exclusions; this document does not assert that a licensing restriction prevents release of the synthetic task data.
 
-The intended public repository is `yangqi0/petitzero`; the first-release scope is described below. The `release_preparation` entry in provenance records the earlier packaging stage, not the current publication state of this repository.
+A fuller data/model release needs the actual artifacts, verified identities and the applicable attribution/notices. The [reproduction guide](reproduce.md#data-construction-and-missing-assets) lists the missing materials and existing hashes. Public code and statistics are not a backup of model tensors.
 
-The first public release includes code, synthetic prompt-only engineering fixtures, compact aggregate/per-question success counts and existing figures. It excludes exact private historical prompts, private SFT demonstrations, model adapters, base weights, optimizer states and private engineering evidence. Any later expansion of this scope requires a separate owner decision. The RunPod network volume remains retained; this code package is not a weight backup.
-
-Attribution and the visible [coding-agent disclosure](../README.md#assistance-references-and-rights) remain present; see [authors](../AUTHORS.md).
+The `release_preparation` entry in [provenance.json](../provenance.json) describes an earlier packaging stage, not the current publication state. Author and coding-agent assistance are described in [AUTHORS.md](../AUTHORS.md).

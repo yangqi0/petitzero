@@ -1,102 +1,50 @@
 # PetitZero
 
-A single-RTX 4090 study of online LLM post-training on exact-verifier arithmetic, comparing GRPO, online verified-positive RFT and learned-value PPO, followed by a separate fixed-zero-value PPO intervention.
+**Higher single-sample accuracy can hide a sharp loss of question coverage.** PetitZero studies GRPO, online verified-positive RFT and PPO on a three-number Countdown task, using Qwen2.5-1.5B-Instruct, a shared LoRA SFT initializer and one RTX 4090. Across three-seed method means, gains concentrate on questions solvable with addition/subtraction; coverage falls most on questions requiring multiplication/division.
 
-PetitZero project code is licensed under Apache-2.0. This repository contains code, compact saved results and documentation; model weights/adapters and private training artifacts are not included.
+![Single-sample success and 32-sample coverage by question type, with individual seeds and sample SD](results/reader_summary/confirm_by_band.png)
 
-## Research questions
+On the 128-question CONFIRM set (64 questions per type), multiplication/division coverage falls from **76.6% to 13.5–39.1%**, while single-sample success stays at **6.7–9.3%**, versus **9.4%** for SFT. These ranges are method means, including the later fixed-zero PPO intervention. This supports a shift toward easier question types; identifying an operator-level strategy requires the generated expressions.
 
-- How do single-sample success and finite multi-sample question coverage change after online post-training?
-- What changes when PPO's learned values are replaced by fixed zeros within the recorded recipe?
-- Can a portable learned-PPO implementation preserve request and checkpoint state across an actual process exit/resume?
+A possible mechanism is sparse reward signal: GRPO samples four responses per question. From SFT's saved evaluation pools, **70.7%** of four-response subsets on multiplication/division questions are all wrong. Such groups have zero reward advantage, although the KL regularizer can still contribute gradients. This is an offline diagnostic; testing the training mechanism requires a group-size intervention. [Derivation and proposed experiment →](docs/technical_report.md#sparse-reward-signal-a-testable-hypothesis)
 
-The third question is engineering validation and does not contribute scientific result rows.
+## Results at the fixed endpoint
 
-## Setup and methods
+CONFIRM results, percent; mean ± sample SD across seeds 17, 29 and 43. SFT has one evaluation pool. `pass@1` estimates single-sample success; `pass@32` is the fraction of questions with at least one correct answer in 32 samples.
 
-Qwen2.5-1.5B-Instruct, one shared verified LoRA SFT initializer (M1A), and a strict exact-Fraction arithmetic verifier define the common setup. All formal continuations branch independently from that same initializer. The formal comparison uses seeds 17/29/43, fixed slot 256 endpoints, and matched request/update budgets; compute is not equal across methods.
-
-| Method | Training signal |
-| --- | --- |
-| GRPO | Within-question group-relative advantages and a clipped policy objective |
-| Online verified-positive RFT | Supervised learning on its own verified-positive responses; **not policy-gradient RL** |
-| Learned-value PPO | PPO with an independent learned critic and GAE |
-| Fixed-zero PPO, separate M11 intervention | The PPO recipe with old values fixed to zero and no critic/head |
-
-See the [technical report](docs/technical_report.md) for fixed recipes, denominators, measured resources and all seed results.
-
-## Main result: success and finite coverage can move differently
-
-Historical FINAL256 and CONFIRM128 are separate populations. **CONFIRM is now observed**; it is a same-range residual slice, not an unseen or distribution-shift test.
-
-On CONFIRM128, online post-training increased single-sample success while finite 32-sample question coverage decreased at these endpoints:
-
-| Policy/recipe | Sampled pass@1 (%) | Finite pass@32 (%) |
+| Policy | pass@1 | pass@32 |
 | --- | ---: | ---: |
-| Shared SFT, one pool | 21.7773 | 85.1563 |
-| GRPO, three-seed mean | 31.7790 | 64.0625 |
-| Online RFT, three-seed mean | 33.4310 | 46.0938 |
-| Learned PPO, three-seed mean | 31.0384 | 54.9479 |
+| Shared SFT | 21.8 | 85.2 |
+| GRPO | 31.8 ± 1.4 | 64.1 ± 2.3 |
+| Online RFT | 33.4 ± 2.1 | 46.1 ± 0.8 |
+| Learned PPO | 31.0 ± 1.7 | 54.9 ± 7.5 |
+| Fixed-zero PPO (later intervention) | 34.3 ± 0.4 | 59.9 ± 0.9 |
 
-These are rounded presentations of existing [method summaries](results/method_summaries.csv). Full precision, sample SD and separate historical FINAL results remain in the [report](docs/technical_report.md) and [seed points](results/seed_points.csv). Finite coverage does not measure true policy support, prove that RL only sharpens, establish statistical significance or rank methods universally.
+RFT learns from its own verified-positive responses using supervised learning. The [report](docs/technical_report.md) gives per-type results, the separate 256-question evaluation, and the critic comparison.
 
-## Separate M11 value intervention
+## Run locally
 
-Paired **zero minus learned** differences on CONFIRM:
-
-| Metric | Mean difference (pp) | Sample SD (pp) |
-| --- | ---: | ---: |
-| pass@1 | +3.263 | 1.684 |
-| pass@32 | +4.948 | 8.354 |
-
-Seed 17's pass@32 difference was **−2.344 pp**. Fixed-zero PPO did not uniformly improve coverage or restore the SFT level. Both evaluation populations were observed before the detailed M11 protocol. Across-seed endpoint SD is not gradient variance. This intervention does not show that critics are useless or that fixed-zero PPO universally wins. See [paired results](results/primary_zero_minus_learned.csv).
-
-![CONFIRM128: all seeds and bands, now observed](results/figures/CONFIRM128_RESERVED.png)
-
-The figure's `CONFIRM128_RESERVED` identifier is historical; it is not an unseen-population claim. Curves show mean ± sample SD and individual seed points; SFT has one pool without training-seed SD. [Historical FINAL256 figure](results/figures/HISTORICAL_FINAL256_OBSERVED.png) remains separate. No pooled 384-question headline is used.
-
-## CPU quickstart
-
-Use the [recorded environment](environment.json) and [requirements](requirements-recorded.txt). Python 3.10.12 was used; the tests use installed torch 2.8.0+cu126 strictly on CPU under guards. No fresh dependency installation or CPU-only wheel compatibility claim is implied. Run from the repository root without a private PYTHONPATH:
+Verification and saved-count analysis use the Python standard library:
 
 ```bash
-python tests/guarded.py tests
 python pz.py verify --numbers 2 3 4 --target 14 --expression '2*(3+4)'
-python pz.py fixture
 python pz.py analyze --counts data/endpoint_counts.csv --output offline_results
-python pz.py --help
-python pz.py plan --operation train --method ppo --base assets/base --sft assets/m1a --data data/synthetic_prompts.jsonl --config configs/new_execution.json --output planned_run
 ```
 
-The 38 guarded tests cover scientific helper math and operational contracts with synthetic tensors/dictionaries. `analyze` reproduces saved statistics from 4,992 policy-question count rows; it generates no model answers. `plan` prints an intention and performs no execution. Its legacy one-rollout smoke proposal is separate from the completed M12C two-rollout execution. Exact prompts, demonstrations and weights are not included. See the [data boundary](data/SCHEMA.md) and [reproducibility guide](docs/reproduce.md).
+The [reproduction guide](docs/reproduce.md) covers dependencies, the 38 guarded CPU tests, rebuilding the figure, and available GPU paths. Full training reproduction still needs the historical datasets and shared adapter.
 
-## Portable execution status
+## Scope and limitations
 
-The portable learned-PPO path was validated on an RTX 4090 with a bounded two-process engineering smoke: the run generated 64 training responses, saved after the first rollout, exited, restored model/optimizer/RNG/request state in a fresh process, and completed the second rollout without replaying requests. Actor and critic each completed 4 updates; both processes exited 0, with no retries or DEV/FINAL/CONFIRM evaluation.
+1. One model, one SFT initializer, three seeds and a small arithmetic task; budgets match requests and nominal updates, with different compute costs.
+2. Both evaluation sets are now observed; CONFIRM is a same-range residual slice. Finite coverage and seed SD describe these sampled endpoints.
+3. The critic starts from a zero head and receives 256 updates. Public critic-fit curves and a warm-start control are missing.
+4. Learned PPO seed 43 used a recovered checkpoint with incomplete provenance; a matched-seeds 17/29 sensitivity table accompanies the primary results.
+5. Published counts support offline analysis. Exact historical prompts, SFT examples and adapters are absent; portable GPU validation covers only a bounded learned-PPO resume smoke.
 
-**GRPO, online RFT, fixed-zero PPO, standalone actor evaluation, other devices/shapes, full historical replay, and uninterrupted-trajectory equivalence have not been validated through the portable GPU path.**
+## Context and documentation
 
-M12C's accepted status is `M12C_PORTABLE_LEARNED_PPO_SMOKE_RESUME_PASSED_OTHER_GPU_PATHS_UNTESTED`. This final packaging pass performed zero model/GPU work. Two display strings in CLI help/planning were updated afterward; scientific helpers and every execution-runtime file retain M12C bytes. The changed help/planning source was CPU-checked, not GPU-retested. Runtime source hashes deliberately make a newly packaged run a new identity; do not use this copy to bypass an older run's source binding.
+This is a small reproduction and diagnostic study of a phenomenon reported by [Yue et al. (2025)](https://arxiv.org/abs/2504.13837), using the Countdown task family also explored by [TinyZero](https://github.com/Jiayi-Pan/TinyZero). Its contribution is a question-type breakdown, explicit objective/accounting checks, and a scoped learned-versus-zero-value PPO comparison.
 
-## Repository map
+[Technical report](docs/technical_report.md) · [Code walkthrough](docs/code_walkthrough.md) · [Data schema](data/SCHEMA.md) · [Provenance](docs/provenance.md) · [References](docs/references/SOURCES.md)
 
-| Location | Contents |
-| --- | --- |
-| [pz.py](pz.py), [execution runtime](petitzero/execution/runner.py) | Explicit train/evaluate/smoke/resume and offline interfaces |
-| [verifier](petitzero/countdown.py), [math walkthrough](docs/code_walkthrough.md) | Exact arithmetic and synthetic objective/mask examples |
-| [configs](configs/main_recipes.json), [synthetic fixture](data/synthetic_prompts.jsonl) | Recorded recipes and prompt-only engineering input |
-| [results](results/statistics.json), [provenance](provenance.json) | Frozen count-derived results and source bindings |
-| [numerical consistency](docs/numerical_consistency.md) | Precision, alignment and save/restore evidence boundaries |
-| [limitations](docs/limitations.md), [reproduction](docs/reproduce.md) | Scientific scope, operational coverage and external assets |
-
-## Limitations and PPO43 recovery
-
-**Learned PPO43 continued through a documented post-failure recovered slot 192 state. The original committed identity was absent; historical memory-to-disk roundtrip and uninterrupted execution equivalence were not proven.** PPO43 remains in the primary analysis; learned/paired summaries, including pair43, inherit this limitation. M12C does not repair it. The existing matched 17/29 secondary analysis applies to both branches and does not replace the primary results.
-
-Findings are conditional on one SFT initializer, a small arithmetic task and three endpoint trajectories. They are not broad mathematical-reasoning claims. Reward failures and duplicate answers remain in denominators. Finite pass@k, sampled-prefix KL/entropy and endpoint SD have distinct meanings; see [limitations](docs/limitations.md).
-
-## Assistance, references and rights
-
-Implementation, debugging, experiment execution assistance, analysis and documentation used a coding agent under the owner's instructions. This is not a claim of unaided implementation or an official partnership. See [authors/disclosure](AUTHORS.md).
-
-[References](docs/references/SOURCES.md) and the [upstream Qwen notice](notices/Qwen-LICENSE) are retained. PetitZero project code is released under [Apache-2.0](LICENSE), subject to applicable upstream component/model licenses and notices. The first public release excludes model weights/adapters, exact private prompt sets, private SFT demonstrations and private engineering evidence. See [license status](docs/license_status.md).
+By Yang Qi, with [coding-agent assistance](AUTHORS.md). Project code: [Apache-2.0](LICENSE); [upstream notices and release scope](docs/license_status.md).

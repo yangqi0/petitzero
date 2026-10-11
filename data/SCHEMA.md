@@ -1,20 +1,32 @@
-# Non-witness sufficient statistics
+# Released data and statistics
 
-`endpoint_counts.csv`: 4,992 policy-question rows = 13 policies × (256 historical FINAL +128 CONFIRM). Populations remain separate. M10 contributes shared SFT and nine main endpoints once; M11 contributes only the three fixed-zero actors. M11 reused controls were checked against M10 rather than counted twice.
+`endpoint_counts.csv` contains 4,992 policy-question rows: 13 policies × (256 historical evaluation questions + 128 CONFIRM questions). The policies are one shared SFT control, nine main endpoints and three later fixed-zero PPO endpoints. Reused controls appear once.
 
 | Field | Meaning |
-|---|---|
-| policy | SFT, GRPO/RFT/PPO + seed, or PPO_ZERO + seed |
-| seed | blank for the one SFT policy; otherwise17/29/43 |
-| population | historical identifiers; CONFIRM128_RESERVED is now observed |
-| original_band | add_sub_solvable or requires_mul_or_div |
-| question_id | original stable identifier, no prompt or solution |
-| greedy_correct | one separate greedy outcome, 0 or1 |
-| c | successes among exactly32 samples, integer0..32 |
-| n | always32; failures and duplicate responses retained |
+| --- | --- |
+| `policy` | `SFT`, or `GRPO`, `RFT`, `PPO`, `PPO_ZERO` followed by the training seed |
+| `seed` | Empty for SFT; otherwise 17, 29 or 43 |
+| `population` | `HISTORICAL_FINAL256_OBSERVED` or `CONFIRM128_RESERVED`; both are now observed |
+| `original_band` | `add_sub_solvable` or `requires_mul_or_div`, defined by the arithmetic oracle |
+| `question_id` | Stable question identifier; the prompt and solution are absent |
+| `greedy_correct` | One separate greedy result: 0 or 1 |
+| `c` | Correct responses among 32 samples: an integer from 0 to 32 |
+| `n` | Always 32; failures and duplicate responses remain in the pool |
 
-The source table subset contains numeric rates/histograms/diagnostics, original paired rows, secondary17/29 rows and measured resource phases. No raw response, prompt, oracle witness, token sequence, private tensor or infrastructure identity is included. Preserving generic oracle code is distinct from exporting held-out solutions. Exact evaluation prompts and SFT demonstrations require separate owner release choices.
+Each population is balanced between bands. “Add/sub solvable” means an addition/subtraction-only solution exists, while “requires mul/div” means every valid solution uses multiplication or division. These labels describe the problem, not the operations used by a sampled answer.
 
-pass@k is the question mean of `1−C(32−c,k)/C(32,k)` for k=1,2,4,8,16,32 (zero numerator when32−c<k). pass@32 is finite observed coverage. pass@4 is a subset estimator from32, not the historical realized four-draw DEV metric. Sampling keys shared between policies do not imply shared answers. Samples/k values are not extra independent questions or training seeds.
+## Estimators
 
-Method summaries use three training-seed points and sample SD(ddof1); SFT has no training-seed SD. Primary M11 pairs are zero minus learned at the same seed. Pair differences are formed before computing SD; marginal SDs are never added. Matched17/29 is secondary for both branches and does not replace primary results. Learned PPO43 and pair43 carry the recovery caveat in the statistics JSON and technical report.
+Per-question `pass@k = 1 − C(32 − c, k) / C(32, k)` for k = 1, 2, 4, 8, 16, 32; `C(a, k) = 0` when a < k. Average equally across questions. At k = 1 this is `c / 32`; at k = 32 this is 1 if any sampled response is correct, else 0. Greedy results remain separate.
+
+Method summaries report the mean and sample SD (ddof = 1) of three training-seed endpoints. SFT has one pool and no training-seed SD. Fixed-zero minus learned differences are formed within seed before computing their mean and SD. The existing matched-seeds 17/29 analysis is secondary for both branches. Learned seed 43 and its paired difference carry the [checkpoint-recovery limitation](../docs/provenance.md#learned-ppo-seed-43-recovery).
+
+The reader-facing [group diagnostics](../results/reader_summary/sft_group_signal.csv) apply the same subset logic to SFT evaluation counts: all wrong is `C(32 − c, g) / C(32, g)` and all correct is `C(c, g) / C(32, g)`. Their sum estimates constant-reward groups. These are evaluation-pool diagnostics, not logged training frequencies. The [derivation](../docs/technical_report.md#sparse-reward-signal-a-testable-hypothesis) states the sampling assumptions.
+
+## Other files
+
+- `source_tables/` retains the original numerical source tables, paired/secondary rows and measured resource phases.
+- `synthetic_prompts.jsonl` contains 16 prompt-only engineering fixtures, with synthetic scheduling/exposure labels. These fixtures are separate from the historical study.
+- `../results/` contains full-precision derived statistics and the original figures; `../results/reader_summary/` contains the new per-band presentation and diagnostic outputs.
+
+Raw answers, exact historical prompts, SFT demonstrations, model tensors and optimizer histories are absent. The [reproduction guide](../docs/reproduce.md#data-construction-and-missing-assets) links the public construction primitives and the missing-data inventory.

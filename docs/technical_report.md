@@ -1,88 +1,121 @@
-# Technical report: frozen recipes and a later value intervention
+# PetitZero: accuracy, coverage and question type
 
-Author/owner: Yang Qi; coding-agent assistance disclosed in README. This report synthesizes completed measurements, with no new experiment. One RTX4090, Qwen2.5-1.5B-Instruct revision `989aa7980e4cf806f80c7fef2b1adb7bc71aa306`, LoRA and a shared M1A initializer define the scope. There is no learned reward model, long-CoT objective, distributed training or universal mathematics benchmark. PetitZero is separate from PetitGPT.
+PetitZero compares online post-training recipes on exact-verifier arithmetic. At the measured endpoints, single-sample success rises while 32-sample question coverage falls. The question-type breakdown explains the aggregate: gains concentrate on addition/subtraction-solvable questions, while coverage deteriorates sharply on questions requiring multiplication/division.
 
-## Formal M8–M10 study
+This report reanalyzes released success counts. Author: Yang Qi; [assistance disclosure](../AUTHORS.md). Historical identifiers, response accounting and checkpoint recovery details are in [provenance](provenance.md).
 
-Three predeclared training seeds17/29/43 for GRPO, online verified-positive RFT and learned-value PPO; fixed slot256 endpoints, never best-checkpoint selection. Each arm used128 rollouts ×8 questions ×4 samples =4,096 TRAIN responses and256 nominal actor slots, with two passes per frozen batch. Actor microbatch2. DEV at slots128/256 used64 questions ×(one greedy+four sampled)=320 responses each,640 per arm; DEV artifacts are not the endpoint subset estimator. Main nine arms therefore requested36,864 TRAIN and5,760 arm DEV responses, excluding the separate shared baseline and engineering smokes. These are matched-request/update-budget **recipes**, not equal FLOPs or a critic-only intervention. RFT accounting distinguishes nominal slots and actual empty-positive skips.
+## Relation to prior work
 
-M10 evaluated ten policies: one SFT and nine endpoints. For each policy, historical FINAL256 had8,448 responses and CONFIRM128 had4,224 (one greedy+32 samples/question); total126,720. Each population has its own SFT pool, not three invented SFT seeds. CONFIRM was first model-evaluated in M10; FINAL was already observed. CONFIRM is a same-range residual slice from unused multisets, not an independent full-universe draw, distribution-shift benchmark or proof of pretraining non-exposure. No pooled384-question headline is used.
+[TinyZero (Pan et al., 2025)](https://github.com/Jiayi-Pan/TinyZero) studies reinforcement learning on Countdown and multiplication tasks. PetitZero uses a smaller, strict three-number expression task and a shared supervised initializer. [Yue et al. (2025)](https://arxiv.org/abs/2504.13837) report improved small-k pass rates alongside lower large-k coverage after RLVR. PetitZero reproduces that qualitative pattern in a narrow setting rather than establishing it as a new general result.
 
-Historical BF16 V1 results, M7 engineering pilot and all excluded smokes are outside this formal seed set. M1A itself used BF16 base/autocast; the formal downstream F-M profile uses original BF16 checkpoint values promoted to FP32, with active unmerged FP32 LoRA, zero dropout, native cached physical B1 generation, math SDPA, no autocast/TF32 and highest matmul precision. Sampling temperature1/top_p1/top_k0 and128-action cap are unchanged. Genuine EOS is an action distinct from padding; scoring uses C−1+t positions and real masks. Whole decoded expression reward is exact and binary, with no extraction, repair or learned judge.
+The useful additions here are the mathematical question-type split, inspectable loss/accounting contracts, and a later learned-versus-fixed-zero-value PPO comparison. The sparse-signal explanation below is a hypothesis to test. This project's control is an SFT adapter on an instruction-tuned model, rather than an unadapted base model.
 
-| Recipe | Fixed objective/denominator | Roles |
-|---|---|---|
-| GRPO | Group4 population std+1e−4; constant groups retained with zero advantage; policy clip.2 plus sampled k3 beta.02; response token mean /32 responses | actor, frozen SFT reference |
-| Online RFT | Own verified-positive response CE; duplicates retained; response token mean /whole-rollout positive count; true empty skip before optimizer/backward | actor |
-| Learned PPO | Sampled k1 shaping−.02 plus final-action task reward; gamma1/lambda.95; frozen GAE/returns, global valid-token population whitening epsilon1e−8; policy/value clip.2; value factor.5; full-rollout valid-token D | independent actor/reference/critic; zero-initialized FP32 1536→1 biased head |
-| Fixed-zero PPO (M11) | Same PPO shaping/GAE/whitening/actor loss with every real old value FP32 zero | actor/reference only; no critic/head/critic optimizer |
+## Task and experimental design
 
-AdamW actor LR1e−5, critic LR1e−4 when present, eight nominal-slot warmup, betas.9/.999, epsilon1e−8, weight decay0, norm cap1, two passes with fixed targets. k1/k3 are sampled-prefix quantities, not exact global KL. Conditional categorical entropy describes next-token distributions at sampled prefixes, not sequence diversity.
+Each question supplies three integers in [1, 20] and a target in [1, 100]. An answer must use every supplied number exactly once, with `+`, `-`, `*`, `/` and parentheses. The entire answer is parsed as an expression and evaluated with exact fractions. Intermediate fractions are allowed. Prose, equations, unary signs, powers and repaired/extracted answers are rejected.
 
-## Endpoint results, populations kept separate
+An exhaustive arithmetic oracle defines two equally sized bands independently of model performance:
 
-Percentages below are means ± sample SD across three seed endpoints (ddof1), except SFT's single pool. All individual seeds and original bands are retained in the linked [seed points](../results/seed_points.csv) and [method summaries](../results/method_summaries.csv). No intervals, significance tests or winner selection are added.
+- **Add/sub solvable:** at least one solution uses only addition and subtraction. A model may still use multiplication or division.
+- **Requires mul/div:** every valid solution needs multiplication or division.
 
-### CONFIRM128 — first evaluated at M10, now observed
+Qwen2.5-1.5B-Instruct (revision `989aa7980e4cf806f80c7fef2b1adb7bc71aa306`) and a shared verified LoRA SFT initializer define all starting policies. SFT used 512 TRAIN demonstrations, two epochs and 64 updates. Each continuation independently starts from that same adapter.
 
-| Policy/recipe | pass@1 (%) | pass@32 (%) |
-|---|---:|---:|
-| SFT (one pool) | 21.777343750 | 85.156250000 |
-| GRPO | 31.778971354 ± 1.357635554 | 64.062500000 ± 2.343750000 |
-| RFT | 33.430989583 ± 2.102635295 | 46.093750000 ± 0.781250000 |
-| PPO | 31.038411458 ± 1.690457143 | 54.947916667 ± 7.507049638 |
-| PPO_ZERO | 34.301757812 ± 0.423568154 | 59.895833333 ± 0.902109796 |
+| Setting | Recorded value |
+| --- | --- |
+| Training seeds | 17, 29, 43 |
+| Per arm | 128 rollouts × 8 questions × 4 responses = 4,096 training responses |
+| Endpoint | 256 nominal actor update opportunities; two passes per frozen rollout |
+| Actor microbatch | 2 responses |
+| Sampling | Temperature 1, top-p 1, top-k 0; up to 128 generated actions |
+| DEV | 64 questions at updates 128 and 256; one greedy + four sampled responses each |
+| Endpoint evaluation | Separate 256-question historical set and 128-question CONFIRM set; one greedy + 32 sampled responses per question |
 
-### Historical FINAL256 — previously observed
+Endpoints are fixed rather than selected by DEV performance. Each evaluation population has one SFT pool. CONFIRM was first evaluated after the main training arms; it consists of unused number multisets from the same range. Both populations were observed before the later fixed-zero PPO protocol. Their results remain separate.
 
-| Policy/recipe | pass@1 (%) | pass@32 (%) |
-|---|---:|---:|
-| SFT (one pool) | 22.204589844 | 81.640625000 |
-| GRPO | 35.510253906 ± 2.489785547 | 64.192708333 ± 4.320484381 |
-| RFT | 35.034179688 ± 2.357822135 | 46.614583333 ± 2.386758174 |
-| PPO | 32.401529948 ± 2.529252493 | 57.291666667 ± 7.893460712 |
-| PPO_ZERO | 35.750325521 ± 1.288193689 | 61.848958333 ± 2.600909421 |
+Downstream training promotes stored BF16 base values to FP32, uses active unmerged FP32 LoRA with zero dropout, math SDPA, no autocast/TF32, and cached generation at physical batch size 1. This differs from the SFT initializer's BF16 base/autocast recipe. See [numerical consistency](numerical_consistency.md).
 
-Increased sampled pass@1 accompanied reduced observed finite pass@32 in the tested main endpoints. This does not establish complete support shrinkage, a universal method ordering, or that RL cannot learn new skills. Fixed-zero PPO did not restore SFT's CONFIRM coverage.
+## Objectives and update accounting
 
-## M11: zero minus learned, all three pairs primary
+| Method | Training signal and normalization |
+| --- | --- |
+| GRPO | Four-response group advantages, population standard deviation + 1e-4; policy clip 0.2 and sampled k3 regularization with β = 0.02. Mean over tokens per response, then divide by all 32 rollout responses. Constant-reward groups retain zero reward advantage and remain in the denominator. |
+| Online RFT | Supervised cross-entropy on the actor's own verified-positive responses, retaining duplicates. Mean over tokens per response, then divide by the full rollout's positive count. Empty-positive updates skip backward and optimizer calls. |
+| Learned PPO | Sampled k1 reward shaping with coefficient −0.02, plus binary task reward on the final real action. GAE with γ = 1 and λ = 0.95; frozen targets, global valid-token population whitening (ε = 1e-8), policy/value clips 0.2 and value-loss factor 0.5. Divide by all valid rollout actions. |
+| Fixed-zero PPO | Same PPO shaping, GAE, whitening and actor loss, with every old value fixed to FP32 zero and no critic/head/critic optimizer. A later intervention. |
 
-The detailed M11 protocol was set after both populations were observed in M10. An earlier preferred intervention proposal does not make this an untouched confirmation experiment or fully blinded development. Three new zero arms independently initialized from M1A; no learned endpoint was used as a zero initializer. Primary pairs are seed17/29/43 at slot256. New formal TRAIN12,288 +DEV1,920 +FINAL25,344 +CONFIRM12,672 =52,224 outputs; the excluded smoke adds64. Formal actor768 plus excluded smoke4 =772 historical actor steps, critic0. These are M11 measurements, **not M12 activity**.
+Learned PPO has independent actor, frozen reference and critic models; its biased 1536 → 1 value head is zero-initialized. AdamW uses actor LR 1e-5, critic LR 1e-4, eight nominal-update warmup, betas (0.9, 0.999), ε = 1e-8, weight decay 0 and gradient norm cap 1. These recipes match requests and nominal actor updates; the critic adds compute and memory. RFT is a supervised comparator.
 
-| Population | Metric | ZERO−LEARNED mean (pp) | Sample SD (pp) | seed17 | seed29 | seed43 |
-|---|---|---:|---:|---:|---:|---:|
-| Historical FINAL256 | pass@1 | +3.348795573 | 3.740620274 | -0.610351562 | +3.833007812 | +6.823730469 |
-| Historical FINAL256 | pass@32 | +4.557291667 | 5.303492670 | -1.562500000 | +7.812500000 | +7.421875000 |
-| CONFIRM128 | pass@1 | +3.263346354 | 1.683921505 | +1.440429688 | +4.760742188 | +3.588867188 |
-| CONFIRM128 | pass@32 | +4.947916667 | 8.353653611 | -2.343750000 | +14.062500000 | +3.125000000 |
+Real sampled EOS actions are distinguished from padding by masks. Action scoring uses prompt-length − 1 + action-index positions. Denominators and targets are frozen across microbatches and both update passes. The [walkthrough](code_walkthrough.md) illustrates these contracts with synthetic tensors.
 
-Seed17 is negative for CONFIRM pass@32 and for both listed historical FINAL metrics. Coverage improvement is not uniform. Across-seed endpoint SD is not gradient variance, a confidence interval, a powered equivalence test or proof of robustness. At lambda.95, removing learned values changes the estimator and temporal credit as well as potentially variance; whitening, clipping and online trajectories respond. This is not a pure unbiased baseline-variance intervention and does not show that critics are useless. Fewer score fluctuations alone cannot demonstrate reduced gradient variance.
+## Results by question type
 
-**Learned PPO43** is a documented post-failure recovered trajectory with missing original slot192 commit identity. Historical memory-to-disk roundtrip and uninterrupted equivalence are not established. Zero43 had no such interruption, but pair43 and learned/paired primary aggregates inherit this limitation. All three pairs remain primary. The existing [matched17/29 secondary table](../results/secondary_matched17_29.csv) applies to BOTH branches; no new exclusion rule was introduced.
+CONFIRM contains 64 questions per band. Percentages are method means ± sample SD across three training seeds; SFT has one pool. Display rounding is one decimal; [full-precision band summaries](../results/reader_summary/confirm_by_band.csv) and [individual seed results](../results/seed_points.csv) preserve the underlying values.
 
-## Statistical units
+| Policy | Add/sub pass@1 | Mul/div pass@1 | Add/sub pass@32 | Mul/div pass@32 |
+| --- | ---: | ---: | ---: | ---: |
+| SFT | 34.2 | 9.4 | 93.8 | 76.6 |
+| GRPO | 55.5 ± 2.7 | 8.0 ± 0.4 | 89.1 ± 7.2 | 39.1 ± 2.7 |
+| Online RFT | 60.0 ± 4.9 | 6.9 ± 0.9 | 78.6 ± 3.6 | 13.5 ± 2.4 |
+| Learned PPO | 55.4 ± 2.2 | 6.7 ± 2.9 | 84.4 ± 6.2 | 25.5 ± 8.9 |
+| Fixed-zero PPO | 59.3 ± 2.7 | 9.3 ± 2.5 | 90.6 ± 4.7 | 29.2 ± 3.3 |
 
-Per question c successes among n=32; pass@k=`1−C(32−c,k)/C(32,k)`, for k1,2,4,8,16,32, averaged across questions. Greedy is separate. pass@32 is observed finite coverage, not full support. Endpoint subset pass@4 is not the old realized four-draw DEV artifact. Same sampling keys do not mean policies produced shared answers. Samples and k values do not add independent questions or training seeds. Paired differences are computed first; their actual sample SD is not the sum of marginal SDs. Original bands and negative exceptions remain visible. SFT pools are reused once as controls.
+Every post-training method mean improves on add/sub pass@1 and falls below SFT on mul/div pass@1. Thus the aggregate mean gain comes entirely from the add/sub band. This is a statement about method means: individual seeds can improve on mul/div, including learned PPO seed 17. Mul/div coverage falls in every post-training endpoint.
 
-## Numerical validation and resources
+The evidence supports concentration of success on the easier band. It does not identify which operators the model actually chooses: that needs raw expressions and operator-use/error analysis. “Collapse to only addition/subtraction” would overstate what these counts show.
 
-Historical M8 native-generation/teacher-forced action-logp gate used `2e−4+1e−5*abs(native logp)` with maximum observed TRAIN absolute difference0.000115990639. This is finite engineering agreement, not identity of distributions. M11's first normal rollout and first two actor updates matched the learned initial boundary exactly; it did not introduce extra model probes. Existing M10/M11 scientific audits are reused as historical evidence, not reexecuted here. M12 checks mathematical code, export bindings and saved-count statistics; it neither repeats rewards nor loads models.
+### Aggregate results
 
-The following are saved measured phases, not complete matched end-to-end times. Learned PPO carries additional critic compute/memory, so reductions cannot be promoted into general speedup claims. Checkpoint bytes are recorded historical footprint, not a new backup.
+| Policy | CONFIRM pass@1 | CONFIRM pass@32 | Historical 256 pass@1 | Historical 256 pass@32 |
+| --- | ---: | ---: | ---: | ---: |
+| SFT | 21.8 | 85.2 | 22.2 | 81.6 |
+| GRPO | 31.8 ± 1.4 | 64.1 ± 2.3 | 35.5 ± 2.5 | 64.2 ± 4.3 |
+| Online RFT | 33.4 ± 2.1 | 46.1 ± 0.8 | 35.0 ± 2.4 | 46.6 ± 2.4 |
+| Learned PPO | 31.0 ± 1.7 | 54.9 ± 7.5 | 32.4 ± 2.5 | 57.3 ± 7.9 |
+| Fixed-zero PPO | 34.3 ± 0.4 | 59.9 ± 0.9 | 35.8 ± 1.3 | 61.8 ± 2.6 |
 
-| Branch/seed | Recorded phase seconds | Peak allocated GiB | Checkpoint GiB | Actor/critic steps |
-|---|---:|---:|---:|---:|
-| learned/17 | 2322.101 | 18.235 | 6.618 | 256/256 |
-| zero/17 | 1932.813 | 12.224 | 3.309 | 256/0 |
-| learned/29 | 2337.918 | 18.281 | 6.618 | 256/256 |
-| zero/29 | 1945.019 | 12.255 | 3.309 | 256/0 |
-| learned/43 | 2326.206 | 18.238 | 6.618 | 256/256 |
-| zero/43 | 1965.089 | 12.212 | 3.309 | 256/0 |
+[Original curves for both populations](../results/figures/) include all k values, bands and individual seeds. There is no pooled 384-question headline.
 
-Short realized responses fitting24GB do not imply every padded128-token shape fits. Recovered learned43 phase records do not establish uninterrupted-run equivalence or full wall-time matching.
+## Sparse reward signal: a testable hypothesis
 
-## Reproducibility and rights limits
+For a fixed question with independent sample success probability p, a group of g responses is all wrong with probability `(1 − p)^g`. At SFT's mean mul/div success rate, p = 0.09375, the homogeneous approximation gives **67.5%** for g = 4. Because `(1 − p)^g` is convex for g ≥ 2, variation between questions raises the expected all-wrong rate relative to using their true mean p. The measured mean itself has sampling uncertainty.
 
-The package reproduces counts-based results and synthetic CPU calculations. M12A implements a new explicit-input runtime with fresh identities, journals and checkpoint validation. M12C validated the portable learned-PPO path on the recorded RTX4090/environment using64 synthetic TRAIN responses and a planned save/process-exit/fresh-process resume, with actor4/critic4 updates and no retries. Actual adapter/head, ordered optimizer and RNG/request restoration checks passed. GRPO/RFT/ppo_zero native execution, standalone actor evaluation, other devices/shapes, full historical replay and uninterrupted equivalence remain unvalidated. This engineering evidence contributes no scientific result rows. Exact prompts, SFT demonstrations and tensors remain external; there is no full historical GPU replay or independent backup. The final packaging pass makes two help/status string-only edits, documented in the numerical-consistency guide; it performs no model/GPU work. Results are conditional on one SFT initializer, a small task and three trajectories. Code and statistics cannot resolve the historical PPO43 provenance gap.
+The saved counts permit a more direct diagnostic. For each question with c successes in its n = 32 evaluation responses, compute `C(32 − c, g) / C(32, g)` and average across questions. This is the exact all-wrong fraction among subsets of the saved pools, and an estimator for fresh groups under independent, identical sampling. It equals `1 − pass@g` for these pools. All-correct groups also have zero reward advantage; their subset probability is `C(c, g) / C(32, g)`.
 
-Existing local references, carried forward without network retrieval: [PPO and GAE sources](references/M3.md), [RFT/GRPO/numerical behavior](references/M2.md), [model and libraries](references/SOURCES.md), [diagnostic interpretation](references/M4.md). These provide background, not measured result evidence or official affiliation. No bibliographic details or new license permission are invented. The Qwen notice is preserved. PetitZero project code is released under [Apache-2.0](../LICENSE), subject to applicable upstream component/model licenses and notices. The first public release excludes exact private prompts, private SFT demonstrations, weights/adapters and private engineering evidence.
+| SFT question type | Group size | All wrong: homogeneous approximation | All wrong: saved-pool subsets | Constant reward: saved-pool subsets |
+| --- | ---: | ---: | ---: | ---: |
+| Add/sub solvable | 4 | 18.8% | 30.8% | 36.4% |
+| Requires mul/div | 4 | 67.5% | 70.7% | 70.8% |
+| Add/sub solvable | 16 | 0.1% | 9.6% | 9.7% |
+| Requires mul/div | 16 | 20.7% | 36.5% | 36.5% |
+
+These are SFT evaluation diagnostics, not observed training-group frequencies. Constant-reward groups lose GRPO's reward-derived policy signal; the sampled k3 regularizer can still contribute gradients, and shared parameters can change through other questions. RFT and PPO have different signal paths, so the same mechanism cannot simply be assigned to all methods. [Rebuild this table and figure](reproduce.md#rebuild-the-reader-facing-analysis).
+
+**Next experiment, proposed:** compare GRPO group sizes 4 and 16 from the same initializer and seeds. Log all-wrong, all-correct and mixed groups by band over training, plus reward and KL contributions, and evaluate band-specific pass@1/pass@32 at fixed checkpoints. Prespecify response budgets and prompt exposure: keeping 32 responses per rollout changes eight prompts to two, while keeping eight prompts quadruples responses. Those are different controls and should be reported separately. The current runtime hard-codes groups of four and would need an implementation/validation change. Reduced zero-signal groups together with better mul/div coverage would support the hypothesis; better coverage alone would leave other explanations open.
+
+## Learned versus fixed-zero values
+
+Paired differences below are **fixed-zero minus learned**, in percentage points. Each difference is formed within seed before computing its sample SD.
+
+| Population | Metric | Mean ± sample SD | Seed 17 | Seed 29 | Seed 43 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| CONFIRM | pass@1 | +3.3 ± 1.7 | +1.4 | +4.8 | +3.6 |
+| CONFIRM | pass@32 | +4.9 ± 8.4 | −2.3 | +14.1 | +3.1 |
+| Historical 256 | pass@1 | +3.3 ± 3.7 | −0.6 | +3.8 | +6.8 |
+| Historical 256 | pass@32 | +4.6 ± 5.3 | −1.6 | +7.8 | +7.4 |
+
+Fixed-zero PPO has higher mean scores in this recipe, with negative seed-17 exceptions, and remains below SFT coverage. At λ = 0.95, removing learned values changes temporal credit and the estimator, followed by changes in whitening, clipping and online trajectories. This comparison is broader than a baseline-variance ablation.
+
+**Critic fit is an unresolved alternative explanation.** The head starts at zero, receives 256 updates at LR 1e-4, and has no separate warmup. That setup does not establish underfitting, but the public release provides no fitted-value time series to assess it. [`diagnostics`](../petitzero/ppo_runtime.py) already computes token-weighted `EV = 1 − Var(value − target) / Var(target)` and MSE. [`prepare_targets`](../petitzero/v2/methods.py) records prefit diagnostics against both λ-return targets and shaped Monte Carlo returns. EV is undefined when target variance is zero.
+
+The next report should export these diagnostics by seed and rollout, specify target/weighting and prefit versus postfit timing, and include a critic-warmup or longer-critic-training control with its added compute reported. Endpoint counts cannot recover critic fit. “Critics are unnecessary” and “the critic was undertrained” are both stronger than the available evidence.
+
+## Statistical units and resources
+
+For each question, c is the number of successes among 32 samples. For k in {1, 2, 4, 8, 16, 32}, `pass@k = 1 − C(32 − c, k) / C(32, k)`, averaged equally across questions. Greedy outcomes are separate. Failures and duplicate answers remain in denominators. Finite pass@32 measures observed question coverage; seed SD measures endpoint spread. Samples and k values add neither independent questions nor training seeds.
+
+Recorded training-phase measurements are available in [resource data](../data/source_tables/training_resources.csv): learned PPO takes about 2,322–2,338 seconds and 18.2–18.3 GiB peak allocated memory; fixed-zero takes about 1,933–1,965 seconds and 12.2–12.3 GiB. These phase records exclude parts of end-to-end execution. Each learned arm has 256 actor and 256 critic steps; fixed-zero has 256 actor steps. The recovered learned seed-43 trajectory also limits time comparisons.
+
+## Limitations and reproduction
+
+The five central limitations are [scope, observed populations, unresolved critic fit, recovered PPO seed 43, and missing reproduction assets](limitations.md). The public package reproduces statistics from 4,992 count rows and tests synthetic objective/runtime contracts. Exact historical prompts, SFT supervision and weights remain absent. A later bounded learned-PPO save/exit/resume smoke establishes a specific engineering capability; it contributes no endpoint results. See the [reproduction guide](reproduce.md), [historical provenance](provenance.md) and [references](references/SOURCES.md).

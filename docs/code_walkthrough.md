@@ -1,17 +1,47 @@
-# A synthetic walkthrough of unchanged helpers
+# A walkthrough of the verifier and training objectives
 
-Everything below is **synthetic algebra**, not a generated response or a selected evaluation success. The text fixture is `2*(3+4)` for numbers `[2,3,4]`, target14. The strict verifier uses Fraction arithmetic and an AST allowlist, enforces number multiplicities, and accepts the entire expression only. It does not extract, repair or judge prose. Intermediate fractions are legal; unary signs, powers, decimals, fences and equations are not.
+The examples here use synthetic algebra and tensors. They exercise the numerical contracts without loading a model. Run them through the [guarded CPU tests](reproduce.md#run-the-guarded-cpu-tests).
 
-For an illustrative two-token prompt `[8,9]` and actions `[4,151645]`, `action_labels` produces input IDs `[8,9,4,151645]` and labels `[-100,-100,4,151645]`. Here IDs are arbitrary synthetic placeholders except native EOS. The action at index t uses logit position **C−1+t**, so compact positions are `[1,2]`. Another answer `[151643]` has one real EOS action and one padded position in the batch; mask `[true,false]` distinguishes them even when their token IDs match. No model/tokenizer is constructed to demonstrate this.
+## Exact verification
 
-With synthetic six-way zero logits, each selected log probability is −log(6); logit position3 is not used to score the preceding action. The CPU test differentiates the selected log probabilities directly. Native generation/scoring agreement in the historical study was a separate engineering gate, not established by this tiny example.
+For numbers `[2, 3, 4]` and target 14, the expression `2*(3+4)` is valid. [`countdown.py`](../petitzero/countdown.py) checks the entire response with an AST allowlist and exact `Fraction` arithmetic, including number multiplicities. Intermediate fractions are legal. Unary signs, powers, decimals, fences, equations and prose are rejected. The solver enumerates arithmetic trees; the verifier independently parses the answer.
 
-Take old logps `[−1,−1]`, reference logps `[−2,−2]`, reward1 and zero old values. Reference shaping gives `r=[−0.02,0.98]` because the task reward lands on the final real action. At gamma1/lambda.95 with terminal bootstrap0, TD residuals are those rewards and reverse GAE gives `[−0.02+.95*.98,.98]=[.911,.98]`. A second, one-action, zero-reward trajectory has advantage0. The global valid-token population contains **three**, not four rectangular entries. Its mean is .630333..., and whitening uses its population variance plus1e−8. Lambda returns equal raw advantages when old values are zero. Learned values alter both residuals and temporal credit; zero at lambda.95 is not lambda1 REINFORCE.
+## Which tokens receive credit
 
-`prepare_targets('ppo_zero', records)` writes FP32 zeros for every real old value and calls the same `rollout_targets` as learned PPO. The fixed-zero role tuple is actor/reference; there is no critic model, head or optimizer. Targets and denominator D are frozen before both actor passes. `objective` delegates to the existing PPO clipped ratio loss, summing valid-token contributions /full-rollout D even when processing microbatches. The test checks that splitting a synthetic batch preserves the total within stated FP32 rounding tolerance, and that objective evaluation does not mutate targets.
+For a two-token prompt `[8, 9]` and actions `[4, 151645]`, `action_labels` produces:
 
-GRPO instead computes group-of-four binary advantages using population std+1e−4, with constant groups exactly zero; its clipped policy plus sampled k3 loss averages tokens per response and divides by full-rollout N=32. RFT retains duplicate verified-positive responses, averages each response's token CE, and divides by N_positive. Its original slot controller returns before touching an optimizer or backward when N_positive=0; a non-optimizer sentinel verifies this path. A zero policy-gradient term does not justify silently dropping constant groups or changing accounting.
+```text
+input IDs: [8,    9,    4, 151645]
+labels:    [-100, -100, 4, 151645]
+```
 
-Historical training used two passes of the same frozen rollout. AdamW had actor LR1e−5, eight nominal-slot warmup, betas .9/.999, epsilon1e−8, weight decay0 and gradient norm cap1. Learned PPO had an independent critic with LR1e−4, value clipping.2 and factor.5. **No optimizer is constructed or stepped by this candidate's tests.**
+The action at index t uses logit position **C − 1 + t**, where C is prompt length. Here the positions are `[1, 2]`. Another response with one real EOS action has mask `[true, false]` after padding. The mask distinguishes real EOS from padding even if their token IDs match.
 
-At the end of hypothetical completed rollout b, nominal slot is2b and the next cursor is rollout b+1. Actual actor steps can lag nominal slots for empty-positive RFT; critic steps exist only in learned PPO. The saved actor alone lacks optimizer/RNG/cursor state. The M12A runtime atomically binds complete payloads and cursor before resume; its CPU tests use synthetic dictionaries. M12C subsequently verified actual model/optimizer/RNG restoration only in its bounded two-process learned-PPO smoke. The historical PPO43 recovery caveat cannot be inferred away from a later successful save. See [reproduction contract](reproduce.md) and [source index](../provenance.json).
+With synthetic six-way zero logits, every selected log probability is `−log(6)`. The test differentiates those selected probabilities and verifies that logit position 3 is unused. Actual native-generation/teacher-forced agreement is a separate [numerical gate](numerical_consistency.md).
+
+## PPO rewards, GAE and normalization
+
+Take two real actions with old log probabilities `[−1, −1]`, reference log probabilities `[−2, −2]`, task reward 1 and zero old values. Sampled k1 shaping gives:
+
+```text
+shaped rewards = [−0.02, 0.98]
+raw GAE        = [−0.02 + 0.95 × 0.98, 0.98] = [0.911, 0.98]
+```
+
+The task reward lands on the final real action. With γ = 1, λ = 0.95 and terminal bootstrap 0, the TD residuals equal these shaped rewards. Add a one-action, zero-reward trajectory with advantage 0. Global whitening then uses **three valid actions**, their mean `0.630333…`, and population variance plus 1e-8. The padded fourth entry contributes nothing.
+
+With zero values, λ-return targets equal raw advantages. Learned values change residuals and temporal credit. Fixed-zero PPO at λ = 0.95 therefore differs from λ = 1 REINFORCE.
+
+[`prepare_targets`](../petitzero/v2/methods.py) fixes every old value to FP32 zero for `ppo_zero`, then calls the same [`rollout_targets`](../petitzero/ppo_runtime.py) helper as learned PPO. The fixed-zero roles are actor/reference, with no critic or head. Targets and the full-rollout valid-action denominator are frozen before both passes. Microbatch loss contributions sum against that same denominator; the test verifies their total and checks that targets remain unchanged.
+
+## GRPO and online RFT
+
+GRPO uses groups of four, population reward standard deviation plus 1e-4, and exactly zero reward advantage for constant groups. Its clipped policy term and sampled k3 regularizer average tokens per response, then divide by all 32 rollout responses. A constant group still belongs in the denominator, and its KL term can contribute a gradient.
+
+Online RFT selects the actor's own verified-positive responses, retains duplicates, averages token cross-entropy per response and divides by the full rollout's positive count. If that count is zero, the update returns before touching an optimizer or backward. A sentinel that fails on every attribute access checks this empty-batch path.
+
+## Critic diagnostics and persistence
+
+The critic helper computes token-weighted MSE and explained variance against both λ-return targets and shaped Monte Carlo returns. The implementation is available; historical fit curves are missing from this release. See the [critic comparison](technical_report.md#learned-versus-fixed-zero-values).
+
+Two passes consume each frozen rollout. At the end of rollout b, the nominal update index is 2b; actual RFT optimizer steps may lag because of empty-positive skips. An actor adapter alone lacks optimizer, RNG and request-cursor state. The portable runtime binds those payloads and the cursor to a checkpoint before resume. CPU tests use synthetic dictionaries; the later bounded learned-PPO smoke exercised real save/exit/resume. The [historical recovery record](provenance.md) distinguishes this from learned PPO seed 43's earlier failure.
