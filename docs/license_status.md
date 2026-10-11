@@ -6,4 +6,6 @@ The repository includes code, synthetic prompt-only engineering fixtures, per-qu
 
 A fuller data/model release needs the actual artifacts, verified identities and the applicable attribution/notices. The [reproduction guide](reproduce.md#data-construction-and-missing-assets) lists the missing materials and existing hashes. Public code and statistics are not a backup of model tensors.
 
-The `release_preparation` entry in [provenance.json](../provenance.json) describes an earlier packaging stage, not the current publication state. Author information is in [AUTHORS.md](../AUTHORS.md).
+Yang Qi is the project owner and primary author. External models, libraries and research references retain their respective attribution and licenses.
+
+The `release_preparation` entry in [provenance.json](../provenance.json) describes an earlier packaging stage, not the current publication state.
